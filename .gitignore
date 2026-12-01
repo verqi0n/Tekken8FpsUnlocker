@@ -1,0 +1,13 @@
+# Build output
+/build/
+/out/
+*.asi
+*.log
+
+# Third-party binaries kept locally for reference only
+*.dll
+
+# IDE
+/.vs/
+/.vscode/
+CMakeUserPresets.json
