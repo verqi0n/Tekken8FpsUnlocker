@@ -141,7 +141,7 @@ void Initialize() {
         MH_DisableHook(MH_ALL_HOOKS);
         return;
     }
-    logx::Write("Hooks installed, frame rate unlocked");
+    logx::Write("Hooks installed; the frame rate is unlocked while a fight is on screen");
 }
 
 DWORD WINAPI InitializeThread(LPVOID) {

@@ -1,5 +1,8 @@
-// Removes the engine's fixed 60 FPS frame rate while keeping the game simulation at exactly 60 ticks per
-// second, and publishes the timing information the interpolation code needs.
+// Removes the engine's fixed 60 FPS frame rate while a fight is on screen, keeping the game simulation at
+// exactly 60 ticks per second, and publishes the timing information the interpolation code needs.
+//
+// Everywhere else (boot sequence, menus, loading screens) the game is left exactly as it is: with the
+// frame rate unlocked from the first frame the game never got past its start-up sequence.
 #pragma once
 
 #include <cstdint>
@@ -21,13 +24,17 @@ struct Addresses {
 // Creates the simulation tick hook (it still has to be enabled through MinHook).
 bool Install(const Addresses& addresses, float fpsLimit);
 
+// Tells the unlocker that a fight is on screen this frame. The frame rate is unlocked while this keeps
+// being called and locked again shortly after it stops. Game thread only.
+void NotifyFightersVisible();
+
 // --- Frame state, valid for the engine frame being processed -----------------------------------------
 
 // True while rendering is decoupled from the simulation, i.e. interpolation is meaningful.
 bool IsActive();
 
-// Changes every time the simulation resumes after not being driven for a while; samples taken in an
-// older epoch must be discarded.
+// Changes every time rendering gets decoupled from the simulation (again); samples taken in an older
+// epoch must be discarded.
 uint32_t Epoch();
 
 // Number of simulation ticks executed so far. Changes only when the simulation advances.

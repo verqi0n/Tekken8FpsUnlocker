@@ -1,12 +1,13 @@
 # Tekken 8 FPS Unlocker
 
-An ASI plugin for the Steam version of TEKKEN 8 that removes the 60 FPS lock.
+An ASI plugin for the Steam version of TEKKEN 8 that removes the 60 FPS lock during fights.
 
-- The game renders at whatever frame rate you configure (400 FPS by default).
+- While a fight is on screen the game renders at whatever frame rate you configure (400 FPS by default).
 - The game simulation still runs at exactly 60 ticks per second, so frame data, move timing and game
   speed are unchanged.
 - The camera and the fighters are interpolated between simulation ticks, so motion is as smooth as the
   frame rate instead of stepping at 60 Hz.
+- Outside fights (start-up sequence, menus, loading screens) the game is left exactly as it is.
 
 ## Installation
 
@@ -32,14 +33,15 @@ The file is read when the game starts.
 ## Troubleshooting
 
 The plugin writes `Tekken8FpsUnlocker.log` next to the `.asi` every time the game starts. It lists what
-was found in the game executable and which parts are active. If a game update moves or changes the code
-the plugin relies on, the affected part is reported there and switched off instead of being patched
-blindly.
+was found in the game executable and which parts are active, when the frame rate gets unlocked and locked
+again, and a status line every few seconds (frame rate, simulation ticks per second, engine settings). If
+a game update moves or changes the code the plugin relies on, the affected part is reported there and
+switched off instead of being patched blindly.
 
 ## How it works
 
-TEKKEN 8 runs Unreal Engine 5 with `bUseFixedFrameRate` enabled at 60 FPS, and advances its simulation
-once per rendered frame. The plugin:
+TEKKEN 8 keeps Unreal Engine 5 at 60 FPS (`bUseFixedFrameRate`, `t.MaxFPS`) and advances its simulation
+once per rendered frame. While a fight is on screen the plugin:
 
 1. **Unlocks the engine.** Every frame it clears `UEngine::bUseFixedFrameRate` and sets `t.MaxFPS` to the
    configured limit, so the engine renders with a variable frame time and uses its own frame limiter.
@@ -58,6 +60,11 @@ once per rendered frame. The plugin:
 
 Because rendering blends towards the latest simulation state, what is displayed is one simulation tick
 (1/60 s) behind the simulation. Inputs are still read and processed by the simulation exactly as before.
+
+A fight is recognized by two or more character actors being updated. The frame rate is unlocked about a
+second after they appear and the game's own settings are restored half a second after they are gone.
+Everything else runs unmodified on purpose: with the frame rate unlocked from the first frame the game
+does not get past its start-up sequence.
 
 All game code is located by byte signature at startup; nothing on disk is modified.
 
@@ -84,8 +91,9 @@ ctest --test-dir build
 
 - `math_test` checks the rotation math used for interpolation.
 - `mock_game` loads the plugin into a small fake game that has the same function entry code, engine
-  fields and object layout as the real one, renders at several frame rates and verifies that the
-  simulation keeps running at 60 ticks per second while everything interpolated moves in even steps.
+  fields and object layout as the real one. It verifies that nothing changes without a fight on screen
+  and that, with one, the simulation keeps running at 60 ticks per second at several frame rates while
+  everything interpolated moves in even steps.
 
 `build\sigcheck.exe <path to Polaris-Win64-Shipping.exe>` checks every signature against a game
 executable on disk. Run it after a game update to see whether the plugin still supports the new build.

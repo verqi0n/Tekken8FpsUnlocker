@@ -2,9 +2,11 @@
 //
 // It imitates the parts of the game the plugin touches: machine code with the same entry bytes as the
 // hooked game functions, an "engine" object, a fixed 60 Hz simulation and reflection data for a character
-// actor. The plugin is loaded into it exactly like the ASI loader does, a number of frames are rendered at
-// a high frame rate, and the test checks that the simulation still runs at 60 ticks per second while
-// everything the plugin interpolates moves in perfectly even steps.
+// actor. The plugin is loaded into it exactly like the ASI loader does and the test checks that:
+//  - without a fight on screen nothing changes: one simulation tick per frame, engine settings untouched;
+//  - with two fighters on screen the frame rate is unlocked, the simulation still runs at 60 ticks per
+//    second and everything the plugin interpolates moves in perfectly even steps;
+//  - the game's own settings come back when the fighters are gone.
 //
 //   mock_game <path to Tekken8FpsUnlocker.asi>
 
@@ -335,11 +337,12 @@ struct FrameResult {
 alignas(16) ue::FTransform g_poses[2][kBoneCount];
 
 // One engine frame: simulation callback(s), actor updates, animation evaluation, camera update.
-FrameResult RunFrame(double deltaSeconds, int simulationCallsPerFrame) {
+// `fighters` is the number of fighters (0 to 2) that exist in the scene being rendered.
+FrameResult RunFrame(double deltaSeconds, int simulationCallsPerFrame, int fighters = 2) {
     for (int i = 0; i < simulationCallsPerFrame; ++i) g_logicTick(deltaSeconds);
 
     FrameResult result{};
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < fighters; ++i) {
         ue::FVector location{CharacterX(i), 50.0, 0.0};
         ue::FRotator rotation{0.0, CharacterYaw(), 0.0};
         g_setTransform(&g_fighters[i], &location, &rotation, false, nullptr, 0);
@@ -455,11 +458,71 @@ int wmain(int argc, wchar_t** argv) {
     }
     Sleep(100);
 
+    // A scene without fighters (boot, menus): the plugin must not change anything.
+    std::printf("scenario: no fighters on screen\n");
+    for (int i = 0; i < 300; ++i) {
+        const int ticksBefore = g_simulationTicks;
+        const double delta = 1.0 / 60.0 + i * 1e-6;
+        const FrameResult frame = RunFrame(delta, 1, 0);
+        Check(g_simulationTicks == ticksBefore + 1, "one simulation tick per frame");
+        Check(g_lastSimulationDelta == delta, "simulation receives the engine's frame time");
+        Check(frame.cameraX == CameraX(), "camera is left untouched");
+    }
+    Check(g_engineObject[0x9DC] == 0x7F, "engine flags are left untouched");
+    Check(g_maxFpsData[0] == 60.0f && g_maxFpsData[1] == 60.0f, "t.MaxFPS is left untouched");
+
+    // A single character (menus, customization) is not a fight: still nothing changes.
+    std::printf("scenario: a single character on screen\n");
+    ULONGLONG start = GetTickCount64();
+    while (GetTickCount64() - start < 1500) {
+        const int ticksBefore = g_simulationTicks;
+        RunFrame(1.0 / 60.0, 1, 1);
+        Check(g_simulationTicks == ticksBefore + 1, "one simulation tick per frame with a single character");
+        Sleep(2);
+    }
+    Check(g_engineObject[0x9DC] == 0x7F, "engine flags are left untouched with a single character");
+
+    // Two fighters appear: after a short while the frame rate gets unlocked.
+    std::printf("scenario: fighters appear\n");
+    start = GetTickCount64();
+    while ((g_engineObject[0x9DC] & 0x40) != 0 && GetTickCount64() - start < 5000) {
+        const int ticksBefore = g_simulationTicks;
+        RunFrame(1.0 / 60.0, 1);
+        if ((g_engineObject[0x9DC] & 0x40) != 0) {
+            Check(g_simulationTicks == ticksBefore + 1, "still one simulation tick per frame before unlocking");
+        }
+        Sleep(2);
+    }
+    const ULONGLONG unlockDelay = GetTickCount64() - start;
+    std::printf("  unlocked after %llu ms\n", unlockDelay);
+    Check((g_engineObject[0x9DC] & 0x40) == 0, "frame rate gets unlocked with fighters on screen");
+    Check(unlockDelay >= 900 && unlockDelay <= 2500, "unlocking waits about a second");
+
     RunScenario("240 FPS", 240.0, 2400, 1, 60.0f);
     RunScenario("144 FPS", 144.0, 1440, 1, 60.0f);
     RunScenario("400 FPS", 400.0, 4000, 1, 60.0f);
     RunScenario("60 FPS", 60.0, 600, 1, 60.0f);
     RunScenario("240 FPS, game in 30 FPS mode with two simulation steps per frame", 240.0, 2400, 2, 30.0f);
+    Put<float>(g_engineObject, 0x9E0, 60.0f);
+
+    // Fighters disappear: the game's own settings come back and nothing is altered anymore.
+    std::printf("scenario: fighters disappear\n");
+    start = GetTickCount64();
+    while ((g_engineObject[0x9DC] & 0x40) == 0 && GetTickCount64() - start < 5000) {
+        RunFrame(1.0 / 240.0, 1, 0);
+        Sleep(2);
+    }
+    const ULONGLONG lockDelay = GetTickCount64() - start;
+    std::printf("  locked again after %llu ms\n", lockDelay);
+    Check(g_engineObject[0x9DC] == 0x7F, "fixed frame rate flag is restored");
+    Check(g_maxFpsData[0] == 60.0f && g_maxFpsData[1] == 60.0f, "t.MaxFPS is restored");
+    Check(lockDelay >= 300 && lockDelay <= 2000, "locking happens shortly after the fighters are gone");
+    for (int i = 0; i < 300; ++i) {
+        const int ticksBefore = g_simulationTicks;
+        const FrameResult frame = RunFrame(1.0 / 60.0, 1, 0);
+        Check(g_simulationTicks == ticksBefore + 1, "one simulation tick per frame again");
+        Check(frame.cameraX == CameraX(), "camera is left untouched again");
+    }
 
     if (g_failures == 0) {
         std::printf("All mock game checks passed\n");
