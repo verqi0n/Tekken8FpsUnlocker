@@ -19,6 +19,24 @@ An ASI plugin for the Steam version of TEKKEN 8 that removes the 60 FPS limit.
 
 Do not use it together with another mod that unlocks the frame rate: both would patch the same code.
 
+### Prebuilt plugin
+
+Every commit on `main` is built by the [Build workflow](.github/workflows/build.yml). Open the latest
+successful run under [Actions](https://github.com/verqi0n/Tekken8FpsUnlocker/actions/workflows/build.yml)
+and download the `Tekken8FpsUnlocker` artifact (GitHub requires you to be signed in, and artifacts expire
+after 90 days). It contains the `.asi` and the default `.ini`.
+
+Each of those builds carries a signed [build provenance attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations).
+To check that an `.asi` was built by this repository's workflow from its source, and has not been
+modified since, run the [GitHub CLI](https://cli.github.com) on it:
+
+```bat
+gh attestation verify Tekken8FpsUnlocker.asi --repo verqi0n/Tekken8FpsUnlocker
+```
+
+The command fails for a file that was built anywhere else or changed after the build. Builds of pull
+requests are not attested.
+
 ## Configuration
 
 `Tekken8FpsUnlocker.ini`, next to the `.asi` (created automatically if it is missing):
