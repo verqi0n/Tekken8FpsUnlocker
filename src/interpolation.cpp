@@ -33,8 +33,6 @@ constexpr uint32_t kMaxTickGap = 8;
 constexpr uint32_t kSlotExpiryTicks = 600;
 // How often the skeletal mesh of a tracked character is queried again.
 constexpr uint32_t kMeshRefreshTicks = 30;
-// A character counts as being on screen when it was updated within this many ticks.
-constexpr uint32_t kFighterActiveTicks = 30;
 
 // Movement larger than this within a single tick is a teleport or a camera cut and is shown instantly.
 constexpr double kActorSnapDistance = 150.0;
@@ -298,23 +296,13 @@ CharacterSlot* FindCharacterSlot(void* actor, uint32_t tick) {
 
 std::atomic<bool> g_loggedSimulationTickCalls{false};
 
-// Recognizes fighters and, while the frame rate is unlocked, computes the transform to apply instead of the
-// requested one. Returns false to leave the call untouched.
+// Computes the transform to apply instead of the requested one. Returns false to leave the call untouched.
 bool PrepareActorTransform(void* actor, const FVector* location, const FRotator* rotation, FVector& outLocation,
                            FRotator& outRotation) {
     const uint32_t tick = fps::TickId();
     CharacterSlot* slot = FindCharacterSlot(actor, tick);
     if (!slot) return false;
     slot->lastUsedTick = tick;
-
-    // Two or more fighters being updated is what tells the unlocker that a fight is on screen. Nothing
-    // else is done until it has actually unlocked the frame rate.
-    int fighters = 0;
-    for (const CharacterSlot& other : g_characters) {
-        if (other.actor && tick - other.lastUsedTick <= kFighterActiveTicks) ++fighters;
-    }
-    if (fighters >= 2) fps::NotifyFightersVisible();
-    if (!fps::IsActive()) return false;
 
     if (fps::InSimulationTick()) {
         // The update comes straight from the simulation step; there is no per-frame update to blend.
@@ -396,7 +384,8 @@ bool PrepareActorTransformGuarded(void* actor, const FVector* location, const FR
 
 bool HookedSetActorLocationAndRotation(void* self, FVector* location, FRotator* rotation, bool sweep, void* outHit,
                                        uint8_t teleport) {
-    if (self && location && rotation && g_actorsEnabled.load(std::memory_order_relaxed) && fps::IsGameThread()) {
+    if (self && location && rotation && g_actorsEnabled.load(std::memory_order_relaxed) && fps::IsGameThread() &&
+        fps::IsActive()) {
         FVector newLocation;
         FRotator newRotation;
         if (PrepareActorTransformGuarded(self, location, rotation, newLocation, newRotation)) {

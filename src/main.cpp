@@ -1,7 +1,8 @@
 // Tekken 8 FPS Unlocker - ASI plugin entry point.
 //
 // Loaded into the game by an ASI loader. Locates the required game code by byte signature, removes the
-// 60 FPS lock while keeping the simulation at 60 ticks per second, and interpolates what is rendered.
+// 60 FPS limit, keeps the fixed-step simulation of fights at 60 ticks per second and interpolates what is
+// rendered in between.
 
 #include <windows.h>
 
@@ -103,6 +104,7 @@ void Initialize() {
     }
     logx::Write("Engine offsets: frame rate flags 0x%X, FixedFrameRate 0x%X", fpsAddresses.frameRateFlagsOffset,
                 fpsAddresses.fixedFrameRateOffset);
+    fpsAddresses.setUseFixedFrameRate = Find(code, sig::kSetUseFixedFrameRate, "fixed frame rate setter");
 
     interp::Addresses interpAddresses;
     interpAddresses.code = code;
@@ -141,7 +143,7 @@ void Initialize() {
         MH_DisableHook(MH_ALL_HOOKS);
         return;
     }
-    logx::Write("Hooks installed; the frame rate is unlocked while a fight is on screen");
+    logx::Write("Hooks installed, frame rate unlocked");
 }
 
 DWORD WINAPI InitializeThread(LPVOID) {

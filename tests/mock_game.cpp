@@ -3,10 +3,10 @@
 // It imitates the parts of the game the plugin touches: machine code with the same entry bytes as the
 // hooked game functions, an "engine" object, a fixed 60 Hz simulation and reflection data for a character
 // actor. The plugin is loaded into it exactly like the ASI loader does and the test checks that:
-//  - without a fight on screen nothing changes: one simulation tick per frame, engine settings untouched;
-//  - with two fighters on screen the frame rate is unlocked, the simulation still runs at 60 ticks per
-//    second and everything the plugin interpolates moves in perfectly even steps;
-//  - the game's own settings come back when the fighters are gone.
+//  - in variable-step mode (boot, menus) only the frame rate cap is raised: one simulation step per frame
+//    with the real frame time, nothing interpolated;
+//  - in fixed-step mode (fights) the simulation runs at exactly 60 ticks per second at any frame rate and
+//    everything the plugin interpolates moves in perfectly even steps.
 //
 //   mock_game <path to Tekken8FpsUnlocker.asi>
 
@@ -198,11 +198,13 @@ using SetTransformFn = bool (*)(void*, ue::FVector*, ue::FRotator*, bool, void*,
 using EvaluateAnimationFn = void (*)(void*, void*, void*, bool, ue::TArray<ue::FTransform>*, void*, void*, void*,
                                      void*);
 using UpdateCameraFn = void (*)(void*, float);
+using SetUseFixedFrameRateFn = void (*)(void*, bool);
 
 LogicTickFn g_logicTick = nullptr;
 SetTransformFn g_setTransform = nullptr;
 EvaluateAnimationFn g_evaluateAnimation = nullptr;
 UpdateCameraFn g_updateCamera = nullptr;
+SetUseFixedFrameRateFn g_setUseFixedFrameRate = nullptr;
 uint8_t* g_meshGetterThunk = nullptr;
 
 void AssembleGameCode() {
@@ -237,6 +239,14 @@ void AssembleGameCode() {
     // UpdateTimeAndHandleMaxTickRate fragment testing bUseFixedFrameRate. Never executed, only located.
     a.Bytes({0xF6, 0x86, 0xDC, 0x09, 0x00, 0x00, 0x40, 0x0F, 0x28, 0xD6, 0x74, 0x28,
              0xF3, 0x0F, 0x10, 0x86, 0xE0, 0x09, 0x00, 0x00});
+    a.Gap();
+
+    // The game's fixed frame rate setter: GEngine->bUseFixedFrameRate = enable.
+    g_setUseFixedFrameRate = reinterpret_cast<SetUseFixedFrameRateFn>(a.Here());
+    a.Bytes({0x4C, 0x8B, 0x05});
+    a.Rel32(&g_enginePtr);
+    a.Bytes({0x0F, 0xB6, 0xCA, 0xC1, 0xE1, 0x06, 0x41, 0x8B, 0x80, 0xDC, 0x09, 0x00, 0x00, 0x83, 0xE0, 0xBF,
+             0x0B, 0xC8, 0x41, 0x89, 0x88, 0xDC, 0x09, 0x00, 0x00, 0xC3});
     a.Gap();
 
     // APlayerCameraManager::DoUpdateCamera
@@ -318,7 +328,7 @@ void BuildObjects() {
     InitObject(g_crate, &g_crateClass, NAME_CrateClass, 7);
     Put<intptr_t>(&g_crate, 0x1A0, 3);
 
-    g_engineObject[0x9DC] = 0x7F;  // all flags set, including bUseFixedFrameRate (0x40)
+    g_engineObject[0x9DC] = 0x3F;  // every flag set except bUseFixedFrameRate (0x40), as at boot
     Put<float>(g_engineObject, 0x9E0, 60.0f);
 }
 
@@ -458,71 +468,54 @@ int wmain(int argc, wchar_t** argv) {
     }
     Sleep(100);
 
-    // A scene without fighters (boot, menus): the plugin must not change anything.
-    std::printf("scenario: no fighters on screen\n");
-    for (int i = 0; i < 300; ++i) {
+    // Variable-step mode (boot, menus): one simulation step per frame with the real frame time. Only the
+    // frame rate cap is raised; fighters and camera are not touched.
+    std::printf("scenario: variable step mode\n");
+    for (int i = 0; i < 600; ++i) {
         const int ticksBefore = g_simulationTicks;
-        const double delta = 1.0 / 60.0 + i * 1e-6;
-        const FrameResult frame = RunFrame(delta, 1, 0);
-        Check(g_simulationTicks == ticksBefore + 1, "one simulation tick per frame");
-        Check(g_lastSimulationDelta == delta, "simulation receives the engine's frame time");
-        Check(frame.cameraX == CameraX(), "camera is left untouched");
+        const double delta = 1.0 / 240.0 + i * 1e-7;
+        const FrameResult frame = RunFrame(delta, 1);
+        Check(g_simulationTicks == ticksBefore + 1, "one simulation step per frame");
+        Check(g_lastSimulationDelta == delta, "simulation receives the real frame time");
+        Check(frame.cameraX == CameraX(), "camera is not interpolated");
+        Check(frame.characterX[0] == CharacterX(0), "fighters are not interpolated");
     }
-    Check(g_engineObject[0x9DC] == 0x7F, "engine flags are left untouched");
-    Check(g_maxFpsData[0] == 60.0f && g_maxFpsData[1] == 60.0f, "t.MaxFPS is left untouched");
+    Check(g_engineObject[0x9DC] == 0x3F, "engine flags are left untouched");
+    Check(g_maxFpsData[0] == 400.0f && g_maxFpsData[1] == 400.0f, "frame rate cap is raised");
 
-    // A single character (menus, customization) is not a fight: still nothing changes.
-    std::printf("scenario: a single character on screen\n");
-    ULONGLONG start = GetTickCount64();
-    while (GetTickCount64() - start < 1500) {
-        const int ticksBefore = g_simulationTicks;
-        RunFrame(1.0 / 60.0, 1, 1);
-        Check(g_simulationTicks == ticksBefore + 1, "one simulation tick per frame with a single character");
-        Sleep(2);
-    }
-    Check(g_engineObject[0x9DC] == 0x7F, "engine flags are left untouched with a single character");
+    // Loading screen: the game raises its own cap to 300. The configured limit (400) is higher, so it
+    // stays in effect.
+    Put<float>(g_engineObject, 0x9E0, 300.0f);
+    g_maxFpsData[0] = g_maxFpsData[1] = 300.0f;
+    RunFrame(1.0 / 240.0, 1, 0);
+    Check(g_maxFpsData[0] == 400.0f, "frame rate cap stays at the configured limit while loading");
+    Put<float>(g_engineObject, 0x9E0, 60.0f);
 
-    // Two fighters appear: after a short while the frame rate gets unlocked.
-    std::printf("scenario: fighters appear\n");
-    start = GetTickCount64();
-    while ((g_engineObject[0x9DC] & 0x40) != 0 && GetTickCount64() - start < 5000) {
-        const int ticksBefore = g_simulationTicks;
-        RunFrame(1.0 / 60.0, 1);
-        if ((g_engineObject[0x9DC] & 0x40) != 0) {
-            Check(g_simulationTicks == ticksBefore + 1, "still one simulation tick per frame before unlocking");
-        }
-        Sleep(2);
-    }
-    const ULONGLONG unlockDelay = GetTickCount64() - start;
-    std::printf("  unlocked after %llu ms\n", unlockDelay);
-    Check((g_engineObject[0x9DC] & 0x40) == 0, "frame rate gets unlocked with fighters on screen");
-    Check(unlockDelay >= 900 && unlockDelay <= 2500, "unlocking waits about a second");
+    // A fight starts: the game switches the engine to a fixed 60 FPS.
+    g_setUseFixedFrameRate(nullptr, true);
+    Check(g_engineObject[0x9DC] == 0x7F, "the game's fixed frame rate setter still works");
 
-    RunScenario("240 FPS", 240.0, 2400, 1, 60.0f);
-    RunScenario("144 FPS", 144.0, 1440, 1, 60.0f);
-    RunScenario("400 FPS", 400.0, 4000, 1, 60.0f);
-    RunScenario("60 FPS", 60.0, 600, 1, 60.0f);
+    RunScenario("fight at 240 FPS", 240.0, 2400, 1, 60.0f);
+    RunScenario("fight at 144 FPS", 144.0, 1440, 1, 60.0f);
+    RunScenario("fight at 400 FPS", 400.0, 4000, 1, 60.0f);
+    RunScenario("fight at 60 FPS", 60.0, 600, 1, 60.0f);
     RunScenario("240 FPS, game in 30 FPS mode with two simulation steps per frame", 240.0, 2400, 2, 30.0f);
     Put<float>(g_engineObject, 0x9E0, 60.0f);
 
-    // Fighters disappear: the game's own settings come back and nothing is altered anymore.
-    std::printf("scenario: fighters disappear\n");
-    start = GetTickCount64();
-    while ((g_engineObject[0x9DC] & 0x40) == 0 && GetTickCount64() - start < 5000) {
-        RunFrame(1.0 / 240.0, 1, 0);
-        Sleep(2);
-    }
-    const ULONGLONG lockDelay = GetTickCount64() - start;
-    std::printf("  locked again after %llu ms\n", lockDelay);
-    Check(g_engineObject[0x9DC] == 0x7F, "fixed frame rate flag is restored");
-    Check(g_maxFpsData[0] == 60.0f && g_maxFpsData[1] == 60.0f, "t.MaxFPS is restored");
-    Check(lockDelay >= 300 && lockDelay <= 2000, "locking happens shortly after the fighters are gone");
-    for (int i = 0; i < 300; ++i) {
+    // The fight ends: back to variable-step mode.
+    std::printf("scenario: back to variable step mode\n");
+    g_setUseFixedFrameRate(nullptr, false);
+    for (int i = 0; i < 600; ++i) {
         const int ticksBefore = g_simulationTicks;
-        const FrameResult frame = RunFrame(1.0 / 60.0, 1, 0);
-        Check(g_simulationTicks == ticksBefore + 1, "one simulation tick per frame again");
-        Check(frame.cameraX == CameraX(), "camera is left untouched again");
+        const double delta = 1.0 / 240.0 + i * 1e-7;
+        const FrameResult frame = RunFrame(delta, 1);
+        Check(g_simulationTicks == ticksBefore + 1, "one simulation step per frame again");
+        Check(g_lastSimulationDelta == delta, "simulation receives the real frame time again");
+        Check(frame.cameraX == CameraX(), "camera is not interpolated anymore");
+        Check(frame.characterX[0] == CharacterX(0), "fighters are not interpolated anymore");
     }
+    Check(g_engineObject[0x9DC] == 0x3F, "fixed frame rate flag stays off");
+    Check(g_maxFpsData[0] == 400.0f, "frame rate cap is still raised");
 
     if (g_failures == 0) {
         std::printf("All mock game checks passed\n");

@@ -1,8 +1,15 @@
-// Removes the engine's fixed 60 FPS frame rate while a fight is on screen, keeping the game simulation at
-// exactly 60 ticks per second, and publishes the timing information the interpolation code needs.
+// Removes the game's 60 FPS limit and publishes the timing information the interpolation code needs.
 //
-// Everywhere else (boot sequence, menus, loading screens) the game is left exactly as it is: with the
-// frame rate unlocked from the first frame the game never got past its start-up sequence.
+// The game runs in one of two modes and says which one through UEngine::bUseFixedFrameRate:
+//
+//  - Variable step (boot sequence, menus, loading screens): the engine uses the real frame time, capped
+//    by t.MaxFPS (60, or 300 while loading), and the simulation advances once per frame with that frame
+//    time. Here raising the cap is all that is needed; the game is otherwise left alone.
+//
+//  - Fixed step (fights): the engine is locked to exactly 60 frames per second and the simulation advances
+//    one 60 Hz tick per frame. Here the engine is released from the fixed frame rate and the simulation
+//    is stepped by this module at exactly 60 ticks per second, independently of how many frames are
+//    rendered.
 #pragma once
 
 #include <cstdint>
@@ -16,21 +23,20 @@ struct Addresses {
     void** engine = nullptr;
     // Address of the pointer to the t.MaxFPS console variable data (two floats). Optional.
     float** maxFpsData = nullptr;
+    // The game's setter for UEngine::bUseFixedFrameRate: void(void* self, bool enable). Optional; without
+    // it fights keep their original fixed 60 FPS.
+    void* setUseFixedFrameRate = nullptr;
     // UEngine member offsets.
     uint32_t frameRateFlagsOffset = 0;
     uint32_t fixedFrameRateOffset = 0;
 };
 
-// Creates the simulation tick hook (it still has to be enabled through MinHook).
+// Creates the hooks (they still have to be enabled through MinHook).
 bool Install(const Addresses& addresses, float fpsLimit);
-
-// Tells the unlocker that a fight is on screen this frame. The frame rate is unlocked while this keeps
-// being called and locked again shortly after it stops. Game thread only.
-void NotifyFightersVisible();
 
 // --- Frame state, valid for the engine frame being processed -----------------------------------------
 
-// True while rendering is decoupled from the simulation, i.e. interpolation is meaningful.
+// True while rendering is decoupled from a fixed-step simulation, i.e. interpolation is meaningful.
 bool IsActive();
 
 // Changes every time rendering gets decoupled from the simulation (again); samples taken in an older

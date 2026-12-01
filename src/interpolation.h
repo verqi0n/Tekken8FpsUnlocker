@@ -1,8 +1,10 @@
 // Visual interpolation between 60 Hz simulation states.
 //
-// The simulation only produces a new state 60 times per second, so at higher frame rates the camera and
-// the fighters would still move in 60 Hz steps. These hooks blend what is rendered between the previous
-// and the latest simulation state, which is what makes motion look as smooth as the frame rate.
+// In the game's fixed-step mode (fights) the simulation only produces a new state 60 times per second, so
+// at higher frame rates the camera and the fighters would still move in 60 Hz steps. These hooks blend
+// what is rendered between the previous and the latest simulation state, which is what makes motion look
+// as smooth as the frame rate. They do nothing in variable-step mode, where the game already produces a
+// new state for every frame.
 #pragma once
 
 #include "scanner.h"

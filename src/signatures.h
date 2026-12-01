@@ -21,6 +21,10 @@ inline constexpr char kMaxFps[] =
 // Bytes 2..5 are the offset of the flags, bytes 16..19 the offset of FixedFrameRate.
 inline constexpr char kFixedFrameRate[] = "F6 86 ?? ?? 00 00 40 0F 28 D6 74 ?? F3 0F 10 86 ?? ?? 00 00";
 
+// The game's wrapper that switches UEngine::bUseFixedFrameRate on and off: void(void* self, bool enable).
+inline constexpr char kSetUseFixedFrameRate[] =
+    "4C 8B 05 ?? ?? ?? ?? 0F B6 CA C1 E1 06 41 8B 80 ?? ?? 00 00 83 E0 BF 0B C8 41 89 88 ?? ?? 00 00 C3";
+
 // APlayerCameraManager::DoUpdateCamera(float)
 inline constexpr char kDoUpdateCamera[] = "48 8B C4 48 89 58 18 55 56 57 48 81 EC 50";
 

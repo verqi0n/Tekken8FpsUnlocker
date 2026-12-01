@@ -95,6 +95,7 @@ int wmain(int argc, wchar_t** argv) {
         std::memcpy(&fixed, hit + 16, 4);
         std::printf("           frame rate flags offset 0x%X, FixedFrameRate offset 0x%X\n", flags, fixed);
     }
+    Check(image, "fixed frame rate setter", sig::kSetUseFixedFrameRate, 3);
     Check(image, "DoUpdateCamera", sig::kDoUpdateCamera);
     Check(image, "SetActorLocationAndRotation", sig::kSetActorLocationAndRotation);
     Check(image, "PerformAnimationProcessing", sig::kPerformAnimationProcessing);
