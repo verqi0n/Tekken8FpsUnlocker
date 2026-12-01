@@ -1,0 +1,55 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Jobs get no token permissions beyond what they ask for themselves.
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Tekken8FpsUnlocker.asi
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Signing and storing the build provenance attestation.
+      id-token: write
+      attestations: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Same entry point as a local build: the newest installed MSVC toolchain, CMake and Ninja.
+      - name: Build
+        shell: cmd
+        run: build.bat
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Collect the plugin and its default configuration
+        run: cmake --install build --prefix dist
+
+      # Pull requests cannot sign: runs from forks get no OIDC token.
+      - name: Attest build provenance
+        if: github.event_name != 'pull_request'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/Tekken8FpsUnlocker.asi
+
+      - name: Upload the plugin
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Tekken8FpsUnlocker
+          path: dist/
+          if-no-files-found: error
